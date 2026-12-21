@@ -304,7 +304,9 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
     device_t *state                  = &global_state;
     hotkey_combo_t *hotkey           = NULL;
 
-    if (length < KBD_REPORT_LENGTH)
+    /* Boot reports are 8 bytes. Report-protocol ones can be shorter: the Logitech G600's
+       side buttons send report ID, modifiers and 5 keys, 7 bytes in all. */
+    if (length < (iface->protocol == HID_PROTOCOL_BOOT ? KBD_REPORT_LENGTH : 2))
         return;
 
     /* No more keys accepted if we're about to reboot */

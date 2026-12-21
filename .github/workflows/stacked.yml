@@ -1,0 +1,62 @@
+name: Stacked layout build
+
+on:
+  push:
+    branches:
+      - feat/windows-stacked-2plus1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Install build deps
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
+        arm-none-eabi-gcc --version | head -1
+        cmake --version | head -1
+
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Host tests (mouse routing, keyboard reports)
+      run: tests/host/run.sh
+
+    # Uses the committed disk/disk.img and webconfig, as on base/v0.80
+    - name: Build default and stacked firmware
+      run: |
+        cmake -S . -B build-default
+        cmake --build build-default -j
+        cmake -S . -B build-stacked -DDH_LAYOUT_STACKED=ON
+        cmake --build build-stacked -j
+        sha=$(git rev-parse --short HEAD)
+        mkdir dist
+        cp build-default/deskhop.uf2 dist/deskhop-v0.80-$sha-default.uf2
+        cp build-stacked/deskhop.uf2 dist/deskhop-v0.801-$sha-stacked-2plus1.uf2
+        cd dist && sha256sum *.uf2 | tee SHA256SUMS
+
+    - name: Fetch official v0.80 image for rollback
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        mkdir rollback
+        gh release download v0.80 -R hrvach/deskhop -p deskhop.uf2 -D rollback
+        echo "167858a9e5d715d6104255fc74c1b282f3dc40bdb0fc85b73de2411e00fdabaa  rollback/deskhop.uf2" | sha256sum -c
+        mv rollback/deskhop.uf2 rollback/deskhop-v0.80-official-stock.uf2
+        cd rollback && sha256sum *.uf2 | tee SHA256SUMS
+
+    - name: Upload firmware
+      uses: actions/upload-artifact@v4
+      with:
+        name: deskhop-v0.801-stacked-2plus1-${{ github.run_number }}
+        path: dist/
+
+    - name: Upload rollback image
+      uses: actions/upload-artifact@v4
+      with:
+        name: deskhop-v0.80-official-stock-rollback
+        path: rollback/

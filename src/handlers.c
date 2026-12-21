@@ -71,6 +71,10 @@ void switchlock_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
 void toggle_gaming_mode_handler(device_t *state, hid_keyboard_report_t *report) {
     state->gaming_mode ^= 1;
     send_value(state->gaming_mode, GAMING_MODE_MSG);
+#ifdef DH_LAYOUT_STACKED
+    if (!state->gaming_mode)
+        stacked_reset(state, true);
+#endif
 };
 
 /* This key combo locks both outputs simultaneously */
@@ -192,6 +196,9 @@ void handle_output_select_msg(uart_packet_t *packet, device_t *state) {
     state->active_output = packet->data[0];
     if (state->tud_connected)
         release_all_keys(state);
+#ifdef DH_LAYOUT_STACKED
+    stacked_reset(state, false);
+#endif
 
     restore_leds(state);
 }
@@ -273,6 +280,10 @@ void handle_proxy_msg(uart_packet_t *packet, device_t *state) {
 /* Process relative mouse command */
 void handle_toggle_gaming_msg(uart_packet_t *packet, device_t *state) {
     state->gaming_mode = packet->data[0];
+#ifdef DH_LAYOUT_STACKED
+    if (!state->gaming_mode)
+        stacked_reset(state, true);
+#endif
 }
 
 /* Process api communication messages */
@@ -385,6 +396,9 @@ void handle_heartbeat_msg(uart_packet_t *packet, device_t *state) {
 /* Update output variable, set LED on/off and notify the other board so they are in sync. */
 void set_active_output(device_t *state, uint8_t new_output) {
     state->active_output = new_output;
+#ifdef DH_LAYOUT_STACKED
+    stacked_reset(state, false);
+#endif
     restore_leds(state);
     send_value(new_output, OUTPUT_SELECT_MSG);
 

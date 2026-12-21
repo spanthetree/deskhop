@@ -178,6 +178,34 @@
 
 
 /**================================================== *
+ * =========  Stacked 2+1 layout (opt-in)  ========= *
+ * ================================================== *
+ *
+ * Built only with: cmake -S . -B build -DDH_LAYOUT_STACKED=ON
+ * See docs/stacked-layout.md.
+ *
+ * DH_STACKED_OUTPUT:      output whose second screen sits ABOVE its primary
+ * DH_STACKED_UPPER_X_PCT: scale the upper screen position estimate, horizontal (percent)
+ * DH_STACKED_UPPER_Y_PCT: same, vertical. 100 = use the output's own mouse speed
+ * DH_STACKED_HOLDOFF_MS:  after a switch, ignore exits on the other axis this long
+ *
+ * */
+
+#ifndef DH_STACKED_OUTPUT
+#define DH_STACKED_OUTPUT OUTPUT_A
+#endif
+#ifndef DH_STACKED_UPPER_X_PCT
+#define DH_STACKED_UPPER_X_PCT 100
+#endif
+#ifndef DH_STACKED_UPPER_Y_PCT
+#define DH_STACKED_UPPER_Y_PCT 100
+#endif
+#ifndef DH_STACKED_HOLDOFF_MS
+#define DH_STACKED_HOLDOFF_MS 150
+#endif
+
+
+/**================================================== *
  * =================  Enforce Ports ================= *
  * ================================================== *
  *

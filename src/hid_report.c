@@ -343,7 +343,8 @@ int32_t _extract_kbd_other(uint8_t *raw_report, int len, hid_interface_t *iface,
         return -1;
 
     report->modifier = src[kb->modifier.offset_idx];
-    for (int i=0, j=0; i < MAX_KEYS && j < KEYS_IN_USB_REPORT; i++) {
+    /* Stop at the end of the report, which can be shorter than 8 bytes */
+    for (int i=0, j=0; i < MAX_KEYS && i < len - iface->uses_report_id && j < KEYS_IN_USB_REPORT; i++) {
         if(kb->key_array[i])
             report->keycode[j++] = src[i];
     }

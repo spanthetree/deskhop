@@ -65,6 +65,122 @@ int32_t move_and_keep_on_screen(int position, int offset) {
     return position + offset;
 }
 
+#ifdef DH_LAYOUT_STACKED
+/* Stacked 2+1 layout (cmake -DDH_LAYOUT_STACKED=ON), see docs/stacked-layout.md.
+ *
+ *      .---------.
+ *      |  upper  |  DH_STACKED_OUTPUT, screen_index 2, relative HID
+ *      '---------'
+ * .---.  .---------.
+ * | B |  | primary |  DH_STACKED_OUTPUT, screen_index 1, absolute HID
+ * '---'  '---------'
+ *
+ * Windows maps absolute HID coordinates to its primary display only, so the upper display is
+ * reached the way stock firmware reaches extra Windows screens: the last absolute report parks
+ * the cursor on the primary's top edge and relative reports carry it up from there. The upper
+ * position is an estimate: Windows applies its own pointer speed, so it can drift. */
+
+enum stacked_action_e { STACK_CLAMP, STACK_TO_UPPER, STACK_TO_PRIMARY, STACK_TO_OTHER_PC };
+
+void switch_to_another_pc(device_t *, output_t *, int, int);
+
+static uint64_t stacked_last_switch_us;
+static bool stacked_last_switch_vertical;
+
+/* The build flag alone declares the layout. Each board keeps its own saved settings and the
+   mouse logic runs on the board the mouse is on, so a saved screen count can't be relied on. */
+static bool is_stacked_output(output_t *output) {
+    return output == &global_state.config.output[DH_STACKED_OUTPUT];
+}
+
+static bool stacked_on_upper(device_t *state) {
+    output_t *output = &state->config.output[state->active_output];
+    return is_stacked_output(output) && output->screen_index > 1;
+}
+
+/* The routing table. Every edge not named here is clamped. */
+static enum stacked_action_e stacked_route(device_t *state, enum screen_pos_e direction) {
+    output_t *output = &state->config.output[state->active_output];
+
+    if (stacked_on_upper(state))
+        return (direction == BOTTOM) ? STACK_TO_PRIMARY : STACK_CLAMP;
+
+    if (direction == TOP && is_stacked_output(output))
+        return STACK_TO_UPPER;
+
+    /* Only the horizontal edge facing the other computer leads anywhere */
+    if ((direction == LEFT || direction == RIGHT) && direction != output->pos)
+        return STACK_TO_OTHER_PC;
+
+    return STACK_CLAMP;
+}
+
+/* At most one exit per report: horizontal first, then vertical, skipping clamped edges so a
+   corner never swallows a real exit. Shortly after a switch, an exit on the other axis is
+   ignored, so one diagonal movement can't jump twice. */
+static enum screen_pos_e stacked_pick_exit(device_t *state, enum screen_pos_e horizontal, int position_y, int offset_y) {
+    enum screen_pos_e vertical = (position_y + offset_y < MIN_SCREEN_COORD) ? TOP
+                               : (position_y + offset_y > MAX_SCREEN_COORD) ? BOTTOM
+                                                                            : NONE;
+    bool settling = time_us_64() - stacked_last_switch_us < DH_STACKED_HOLDOFF_MS * 1000;
+
+    if (horizontal != NONE && stacked_route(state, horizontal) != STACK_CLAMP
+        && !(settling && stacked_last_switch_vertical))
+        return horizontal;
+
+    if (vertical != NONE && stacked_route(state, vertical) != STACK_CLAMP
+        && !(settling && !stacked_last_switch_vertical))
+        return vertical;
+
+    return NONE;
+}
+
+static void stacked_do_switch(device_t *state, output_t *output, enum screen_pos_e direction) {
+    enum stacked_action_e action = stacked_route(state, direction);
+
+    /* A held button would be split between the absolute and relative reports (or between
+       computers) and could stay stuck, so the edge acts as a wall until it is released. */
+    if (action == STACK_CLAMP || state->mouse_buttons)
+        return;
+
+    switch (action) {
+        case STACK_TO_UPPER:
+            /* The report just sent parked the cursor on the primary's top edge at pointer_x */
+            output->screen_index  = 2;
+            state->relative_mouse = true;
+            state->pointer_y      = MAX_SCREEN_COORD;
+            break;
+
+        case STACK_TO_PRIMARY:
+            /* The next absolute report puts the cursor on the primary's top edge at pointer_x */
+            output->screen_index  = 1;
+            state->relative_mouse = false;
+            state->pointer_y      = MIN_SCREEN_COORD;
+            break;
+
+        default:
+            switch_to_another_pc(state, output, 1 - state->active_output, direction);
+    }
+
+    stacked_last_switch_us       = time_us_64();
+    stacked_last_switch_vertical = (direction == TOP || direction == BOTTOM);
+}
+
+/* Called on every output change and on leaving gaming mode, on both boards: go back to the
+   absolute primary, so the screen index agrees with what the next absolute report shows. */
+void stacked_reset(device_t *state, bool recenter) {
+    for (int i = 0; i < NUM_SCREENS; i++)
+        state->config.output[i].screen_index = 1;
+
+    state->relative_mouse = false;
+
+    if (recenter) {
+        state->pointer_x = MAX_SCREEN_COORD / 2;
+        state->pointer_y = MAX_SCREEN_COORD / 2;
+    }
+}
+#endif
+
 /* Implement basic mouse acceleration based on actual 2D movement magnitude.
    Returns the acceleration factor to apply to both x and y components. */
 float calculate_mouse_acceleration_factor(int32_t offset_x, int32_t offset_y) {
@@ -132,8 +248,20 @@ enum screen_pos_e update_mouse_position(device_t *state, mouse_values_t *values)
     int offset_x = round(values->move_x * acceleration_factor * (current->speed_x >> reduce_speed));
     int offset_y = round(values->move_y * acceleration_factor * (current->speed_y >> reduce_speed));
 
+#ifdef DH_LAYOUT_STACKED
+    /* Optional calibration of the upper display's position estimate to Windows' pointer speed */
+    if (stacked_on_upper(state)) {
+        offset_x = offset_x * DH_STACKED_UPPER_X_PCT / 100;
+        offset_y = offset_y * DH_STACKED_UPPER_Y_PCT / 100;
+    }
+#endif
+
     /* Determine if our upcoming movement would stay within the screen */
     enum screen_pos_e switch_direction = is_screen_switch_needed(current, state->pointer_x, offset_x);
+
+#ifdef DH_LAYOUT_STACKED
+    switch_direction = stacked_pick_exit(state, switch_direction, state->pointer_y, offset_y);
+#endif
 
     /* Update movement */
     state->pointer_x = move_and_keep_on_screen(state->pointer_x, offset_x);
@@ -272,6 +400,11 @@ void do_screen_switch(device_t *state, int direction) {
     if (state->switch_lock || state->gaming_mode)
         return;
 
+#ifdef DH_LAYOUT_STACKED
+    stacked_do_switch(state, output, direction);
+    return;
+#endif
+
     /* We want to jump in the direction of the other computer */
     if (output->pos != direction) {
         if (output->screen_index == 1) { /* We are at the border -> switch outputs */
@@ -371,7 +504,7 @@ void process_mouse_report(uint8_t *raw_report, int len, uint8_t itf, hid_interfa
     /* Move the mouse, depending where the output is supposed to go */
     output_mouse_report(&report, state);
 
-    /* We use the mouse to switch outputs, if switch_direction is LEFT or RIGHT */
+    /* We use the mouse to switch outputs, if switch_direction is not NONE */
     if (switch_direction != NONE)
         do_screen_switch(state, switch_direction);
 }

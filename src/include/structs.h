@@ -173,6 +173,8 @@ enum screen_pos_e {
     LEFT   = 1,
     RIGHT  = 2,
     MIDDLE = 3,
+    TOP    = 4, /* TOP/BOTTOM from hrvach/deskhop PR #231 (AsocPro) */
+    BOTTOM = 5,
 };
 
 enum screensaver_mode_e {

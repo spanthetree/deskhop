@@ -8,6 +8,13 @@ set(VERSION_MINOR 80)
 ## Release Type Selection
 option(DH_DEBUG "Build a debug version" OFF)
 option(DH_DEBUG_CDC_FLASH "Enable CDC command to trigger bootloader mode" OFF)
+option(DH_LAYOUT_STACKED "Second screen of one output sits above its primary (docs/stacked-layout.md)" OFF)
+
+## Stacked builds report v0.801: visible in the config page, and higher than v0.80, which the
+## board that receives the image needs before it copies the image to the other board.
+if (DH_LAYOUT_STACKED)
+  set(VERSION_MINOR 801)
+endif()
 
 ## Hardware Configuration
 set(DP_PIN_DEFAULT 14 CACHE STRING "Default USB D+ Pin Number")
@@ -120,6 +127,10 @@ target_compile_definitions(${binary}
 ## Support building a debug version
 if (DH_DEBUG)
   add_definitions(-DDH_DEBUG)  
+endif()
+
+if (DH_LAYOUT_STACKED)
+  add_definitions(-DDH_LAYOUT_STACKED)
 endif()
 
 if (DH_DEBUG_CDC_FLASH)
